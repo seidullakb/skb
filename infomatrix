@@ -1,0 +1,118 @@
+#include <WiFi.h>
+#include <WebServer.h>
+#include <Wire.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
+
+const char* ssid = "H153-381_E79C"; 
+const char* password = "BIL2025&&";
+
+WebServer server(80);
+Adafruit_SSD1306 display(128, 64, &Wire, -1);
+
+const int TRIG_PIN = 18;
+const int ECHO_PIN = 19;
+const int FAN_PIN = 5;
+
+float currentTemp = 25.0;
+int distance = 0;
+bool fanActive = false;
+
+// ВЕБ-ИНТЕРФЕЙС: ULTIMATE UI DESIGN
+String getHTML() {
+  String html = "<!DOCTYPE html><html lang='ru'><head><meta charset='UTF-8'><meta name='viewport' content='width=device-width, initial-scale=1'>";
+  html += "<style>";
+  html += "body { margin:0; background:#050505; color:#e0e0e0; font-family:'Courier New', monospace; display:flex; justify-content:center; align-items:center; min-height:100vh; overflow:hidden; }";
+  html += ".bg-glow { position:absolute; width:100%; height:100%; background: radial-gradient(circle at 50% 50%, #1a1a2e 0%, #000 80%); z-index:-1; }";
+  html += ".ui-container { width:350px; padding:25px; background:rgba(20,20,20,0.8); border:1px solid #333; border-top: 4px solid #00f2fe; border-radius:4px; box-shadow:0 20px 50px rgba(0,0,0,0.5); position:relative; }";
+  html += ".header { display:flex; justify-content:space-between; font-size:10px; color:#666; margin-bottom:20px; text-transform:uppercase; letter-spacing:2px; }";
+  html += ".data-grid { display:grid; grid-template-columns: 1fr 1fr; gap:15px; }";
+  html += ".stat-card { background:#0f0f0f; padding:15px; border-left:2px solid #333; }";
+  html += ".label { font-size:9px; color:#555; text-transform:uppercase; margin-bottom:5px; }";
+  html += ".value { font-size:24px; color:#00f2fe; font-weight:bold; }";
+  html += ".unit { font-size:12px; color:#333; margin-left:4px; }";
+  html += ".fan-status { margin-top:20px; padding:10px; text-align:center; font-size:11px; border:1px solid #222; letter-spacing:3px; transition:0.3s; }";
+  html += ".active { color:#00ff88; border-color:#00ff88; box-shadow: inset 0 0 10px rgba(0,255,136,0.2); }";
+  html += ".idle { color:#ff0055; border-color:#441122; }";
+  html += ".scanline { position:absolute; top:0; left:0; width:100%; height:2px; background:rgba(0,242,254,0.1); animation:scan 4s linear infinite; }";
+  html += "@keyframes scan { from {top:0;} to {top:100%;} }";
+  html += "</style><script>setInterval(() => location.reload(), 1500);</script></head><body>";
+  html += "<div class='bg-glow'></div><div class='ui-container'><div class='scanline'></div>";
+  html += "<div class='header'><span>System: Active</span><span>v2.0.4</span></div>";
+  html += "<h2 style='margin:0 0 20px 0; font-size:16px; font-weight:300; letter-spacing:4px;'>AETHER-ROOT</h2>";
+  html += "<div class='data-grid'>";
+  html += "<div class='stat-card'><div class='label'>Distance</div><div class='value'>" + String(distance) + "<span class='unit'>mm</span></div></div>";
+  html += "<div class='stat-card'><div class='label'>Thermal</div><div class='value'>" + String(currentTemp, 1) + "<span class='unit'>&deg;C</span></div></div>";
+  html += "</div>";
+  html += "<div class='fan-status " + String(fanActive ? "active" : "idle") + "'>" + String(fanActive ? ">>> VENTILATION_ON" : ">>> STANDBY") + "</div>";
+  html += "</div></body></html>";
+  return html;
+}
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(TRIG_PIN, OUTPUT); pinMode(ECHO_PIN, INPUT); pinMode(FAN_PIN, OUTPUT);
+
+  display.begin(SSD1306_SWITCHCAPVCC, 0x3C);
+  display.clearDisplay();
+  display.display();
+
+  WiFi.begin(ssid, password);
+  while (WiFi.status() != WL_CONNECTED) { delay(500); }
+
+  server.on("/", []() { server.send(200, "text/html", getHTML()); });
+  server.begin();
+}
+
+void loop() {
+  server.handleClient();
+
+  // Замер
+  digitalWrite(TRIG_PIN, LOW); delayMicroseconds(2);
+  digitalWrite(TRIG_PIN, HIGH); delayMicroseconds(10);
+  digitalWrite(TRIG_PIN, LOW);
+  distance = pulseIn(ECHO_PIN, HIGH) * 0.034 / 2;
+
+  // Имитация физики
+  if (fanActive) currentTemp -= 0.07; else currentTemp += 0.03;
+  currentTemp = constrain(currentTemp, 20.0, 38.0);
+
+  // Управление
+  if (currentTemp > 30.0) { digitalWrite(FAN_PIN, HIGH); fanActive = true; }
+  else if (currentTemp < 27.0) { digitalWrite(FAN_PIN, LOW); fanActive = false; }
+
+  // OLED: PROFESSIONAL HUD DESIGN
+  display.clearDisplay();
+  
+  // Верхняя статусная строка
+  display.fillRect(0, 0, 128, 8, WHITE);
+  display.setTextColor(BLACK);
+  display.setCursor(2, 0); display.print("CORE:OK");
+  display.setCursor(65, 0); display.print(WiFi.localIP().toString().substring(8)); // Короткий IP
+
+  // Сетка и данные
+  display.setTextColor(WHITE);
+  display.drawFastHLine(0, 32, 128, WHITE); // Разделительная линия
+  display.drawFastVLine(64, 8, 56, WHITE);  // Вертикальный разделитель
+
+  // Блок Дистанции (Слева)
+  display.setTextSize(1);
+  display.setCursor(4, 15); display.print("RANGE");
+  display.setTextSize(2);
+  display.setCursor(4, 40); display.print(distance);
+
+  // Блок Температуры (Справа)
+  display.setTextSize(1);
+  display.setCursor(70, 15); display.print("TEMP");
+  display.setTextSize(2);
+  display.setCursor(70, 40); display.print((int)currentTemp);
+  display.setTextSize(1); display.print("C");
+
+  // Индикатор работы (мигающий символ)
+  if(millis() % 1000 > 500) {
+    display.setCursor(115, 15); display.print(fanActive ? "*" : ".");
+  }
+
+  display.display();
+  delay(50);
+}
